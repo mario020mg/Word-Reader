@@ -16,6 +16,7 @@ const els = {
   punct: $('punct'), text: $('text'), file: $('file'), start: $('start'),
   doc: $('doc'), pdf: $('pdf'), edit: $('edit'),
   viewSwitch: $('viewSwitch'), viewPdf: $('viewPdf'), viewText: $('viewText'),
+  reader: $('reader'), cam: $('cam'), camSpot: $('camSpot'), camWrap: $('camWrap'), camToggle: $('camToggle'),
 };
 
 // ---------- State ----------
@@ -37,6 +38,7 @@ const state = {
   pageRange: null,  // page number -> [first, end) of its entries in layout
   panel: 'edit',    // what the right panel shows: 'edit' (textarea) | 'text' | 'pdf'
   view: 'pdf',      // preferred reading view when a PDF is attached
+  camera: false,    // read on the PDF page itself (camera mode) when word boxes exist
 };
 
 // ---------- Pure helpers ----------
@@ -159,10 +161,174 @@ function renderProgress() {
 }
 
 function renderCurrent() {
-  renderWord(state.words[state.index]);
+  const onPage = camActive() && renderCam();
+  setCamVisible(onPage);
+  if (!onPage) renderWord(state.words[state.index]);
   renderProgress();
   highlightDoc();
   highlightPdf();
+}
+
+// ---------- Camera mode (read on the PDF page itself) ----------
+/*
+ * Instead of drawing the word, the reader box shows the real PDF page zoomed in,
+ * and every word only moves the page (one transform) so that the word's focus
+ * letter lands on the centre line. The current page and the next are drawn ahead
+ * of time; until a page is ready the normal word display is used.
+ */
+const CAM_MAX_PIXELS = 8e6;   // per page canvas (memory: ~32 MB each)
+const cam = {
+  pages: new Map(),           // page number -> { p, ready, el, w, h }
+  cx: 0, cy: 0,               // centre of the reader box (where the focus letter goes)
+  target: 60,                 // on-screen height of a typical word box, px
+  median: 0,                  // typical word height (PDF units) seen so far
+  visible: false,
+  shown: null,                // page entry currently displayed
+};
+
+function camActive() {
+  return !!(state.camera && state.pdf && state.boxes && state.boxes[state.index]);
+}
+
+/** Reader box centre and zoom target; pages are redrawn if the target size changes. */
+function refreshCamMetrics() {
+  cam.cx = els.reader.clientWidth / 2;
+  cam.cy = els.reader.clientHeight / 2;
+  const target = Math.round(els.reader.clientHeight * 0.3);
+  if (target !== cam.target) {
+    cam.target = target;
+    camClear();
+  }
+}
+
+function camClear() {
+  for (const pg of cam.pages.values()) {
+    if (pg.el) {
+      const c = pg.el.querySelector('canvas');
+      if (c) c.width = c.height = 0;
+      pg.el.remove();
+    }
+  }
+  cam.pages.clear();
+  cam.shown = null;
+}
+
+function setCamVisible(v) {
+  if (cam.visible === v) return;
+  cam.visible = v;
+  els.cam.hidden = !v;
+  els.reader.classList.toggle('cam-on', v);
+}
+
+function updateCamToggle() {
+  els.camWrap.hidden = !(state.pdf && state.boxes);
+}
+
+/** Where the focus letter is across the word (0..1), from relative glyph widths. */
+function focusFraction(word) {
+  const i = orpIndex(word);
+  let before = 0, total = 0, mid = 0;
+  for (let k = 0; k < word.length; k++) {
+    const w = glyphWidth(word[k], 'serif');
+    if (k < i) before += w;
+    if (k === i) mid = w;
+    total += w;
+  }
+  return total > 0 ? (before + mid / 2) / total : 0.35;
+}
+
+/** Page entry for camera mode; starts drawing it if needed. */
+function camEnsure(p) {
+  if (!state.pdf || p < 1 || p > state.pdf.sizes.length) return null;
+  let pg = cam.pages.get(p);
+  if (!pg) {
+    pg = { p, ready: false, el: null, w: 0, h: 0 };
+    cam.pages.set(p, pg);
+    renderCamPage(pg).catch(() => { if (cam.pages.get(p) === pg) cam.pages.delete(p); });
+  }
+  return pg;
+}
+
+/** Keep only the pages around the current one. */
+function camEvict(p) {
+  for (const [n, pg] of cam.pages) {
+    if (n >= p - 1 && n <= p + 1) continue;
+    if (pg.el) {
+      const c = pg.el.querySelector('canvas');
+      if (c) c.width = c.height = 0;
+      pg.el.remove();
+    }
+    if (cam.shown === pg) cam.shown = null;
+    cam.pages.delete(n);
+  }
+}
+
+async function renderCamPage(pg) {
+  const pdf = state.pdf;
+  const page = await pdf.doc.getPage(pg.p);
+  if (state.pdf !== pdf || cam.pages.get(pg.p) !== pg) return;
+  const base = page.getViewport({ scale: 1 });
+  // Zoom so this page's typical word is about cam.target px tall.
+  const hs = (state.pageIdx && state.pageIdx[pg.p] || [])
+    .map((i) => { const r = state.boxes[i].r[0]; return r ? (r[3] - r[1]) * base.height : 0; })
+    .filter((h) => h > 0)
+    .sort((a, b) => a - b);
+  if (hs.length) cam.median = hs[hs.length >> 1];       // pages not OCR'd yet reuse the last one
+  const zoom = cam.target / (cam.median || 12);
+  const w = base.width * zoom, h = base.height * zoom;
+  let px = Math.min(window.devicePixelRatio || 1, 2);
+  if (w * h * px * px > CAM_MAX_PIXELS) px = Math.sqrt(CAM_MAX_PIXELS / (w * h));
+  const vp = page.getViewport({ scale: zoom * px });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.floor(vp.width);
+  canvas.height = Math.floor(vp.height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  if (state.pdf !== pdf || cam.pages.get(pg.p) !== pg) { canvas.width = canvas.height = 0; return; }
+  const el = document.createElement('div');
+  el.className = 'cam-page';
+  el.style.width = `${w}px`;
+  el.style.height = `${h}px`;
+  el.hidden = true;
+  el.appendChild(canvas);
+  els.cam.insertBefore(el, els.camSpot);
+  Object.assign(pg, { el, w, h, ready: true });
+  // The current word may have been waiting for this page.
+  const b = state.boxes && state.boxes[state.index];
+  if (camActive() && b && b.p === pg.p) renderCurrent();
+}
+
+/** Move the page so the current word's focus letter is on the centre line. */
+function renderCam() {
+  const b = state.boxes[state.index];
+  if (!b.r.length) return false;
+  const pg = camEnsure(b.p);
+  camEnsure(b.p + 1);                         // next page ready before we get there
+  camEvict(b.p);
+  if (!pg || !pg.ready) return false;
+  if (cam.shown !== pg) {
+    if (cam.shown && cam.shown.el) cam.shown.el.hidden = true;
+    pg.el.hidden = false;
+    cam.shown = pg;
+  }
+  const r = b.r[0];
+  const x0 = r[0] * pg.w, x1 = r[2] * pg.w, y0 = r[1] * pg.h, y1 = r[3] * pg.h;
+  const fx = x0 + (x1 - x0) * focusFraction(state.words[state.index]);
+  const dx = cam.cx - fx, dy = cam.cy - (y0 + y1) / 2;
+  pg.el.style.transform = `translate(${dx}px, ${dy}px)`;
+  els.camSpot.style.transform = `translate(${x0 + dx - 3}px, ${y0 + dy - 2}px)`;
+  els.camSpot.style.width = `${x1 - x0 + 6}px`;
+  els.camSpot.style.height = `${y1 - y0 + 4}px`;
+  return true;
+}
+
+function setCamera(on) {
+  state.camera = on;
+  els.camToggle.checked = on;
+  renderCurrent();
+  saveSettings();
 }
 
 // ---------- Document view (full text on the right) ----------
@@ -367,7 +533,7 @@ async function refinePage(pdf, n, page) {
   // Layout entries are shared with state.boxes, so updating them updates the marks too.
   for (let k = 0; k < pg.layout.length; k++) state.layout[range[0] + k].r = pg.layout[k].r;
   const cur = state.boxes && state.boxes[state.index];
-  if (cur && cur.p === n) { pdfView.active = -1; highlightPdf(); }
+  if (cur && cur.p === n) { pdfView.active = -1; renderCurrent(); }
   schedulePdfSave();
 }
 
@@ -628,6 +794,7 @@ function setText(text, layout = null) {
   addTokens(tokens, layout);
   buildDoc(text, tokens);
   pdfView.active = -1;
+  updateCamToggle();
   return tokens.length - state.words.length;
 }
 
@@ -1104,6 +1271,9 @@ function detachPdf() {
   state.pdf = null;
   state.layout = state.boxes = state.pageIdx = state.pageRange = null;
   teardownPdfView();
+  camClear();
+  setCamVisible(false);
+  updateCamToggle();
   doc.destroy();
   idbDel('pdf').catch(() => {});
   idbDel('layout').catch(() => {});
@@ -1181,6 +1351,7 @@ function saveSettings() {
       text: els.text.value.length < 2_000_000 ? els.text.value : '',
       index: state.index,
       view: state.view,
+      camera: state.camera,
     }));
   } catch { /* storage full or disabled: ignore */ }
 }
@@ -1191,6 +1362,8 @@ function loadSettings() {
     if (s.wpm) setWpm(s.wpm, { save: false });
     if (typeof s.punct === 'boolean') els.punct.checked = s.punct;
     if (s.view === 'pdf' || s.view === 'text') state.view = s.view;
+    state.camera = s.camera === true;
+    els.camToggle.checked = state.camera;
     state.index = s.index || 0;
     if (s.text) {
       els.text.value = s.text;
@@ -1318,6 +1491,7 @@ els.speedBox.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 els.punct.addEventListener('change', () => { if (state.playing) schedule(); saveSettings(); });
+els.camToggle.addEventListener('change', () => setCamera(els.camToggle.checked));
 els.file.addEventListener('change', () => handleFile(els.file.files[0]));
 
 // Click a word in the text panel to jump there.
@@ -1389,6 +1563,10 @@ document.addEventListener('keydown', (e) => {
       e.preventDefault();
       setWpm(state.wpm - WPM_STEP_KEYS);
       break;
+    case 'c':
+    case 'C':
+      if (!els.camWrap.hidden) setCamera(!state.camera);
+      break;
   }
   // Keep focus off buttons so Space doesn't also "click" them.
   if (t.tagName === 'BUTTON') t.blur();
@@ -1396,6 +1574,7 @@ document.addEventListener('keydown', (e) => {
 
 window.addEventListener('resize', () => {
   refreshBaseFont();
+  refreshCamMetrics();
   docActive = null;
   pdfView.active = -1;
   renderCurrent();
@@ -1407,6 +1586,7 @@ window.addEventListener('beforeunload', () => {
 
 // ---------- Init ----------
 refreshBaseFont();
+refreshCamMetrics();
 setWpm(state.wpm, { save: false });
 loadSettings();
 renderProgress();

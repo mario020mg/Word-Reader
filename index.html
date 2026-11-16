@@ -15,7 +15,9 @@
     <h1 class="title">Word Reader</h1>
 
     <!-- Reader area -->
-    <section class="reader" aria-label="Reader">
+    <section id="reader" class="reader" aria-label="Reader">
+      <!-- Camera mode: the real PDF page, moved so the current word sits on the centre line -->
+      <div id="cam" class="cam" hidden><div id="camSpot" class="cam-spot"></div></div>
       <div class="guide guide-top"></div>
       <div id="display" class="display" aria-live="off">
         <span id="before" class="before"></span><span id="focus" class="focus"></span><span id="after" class="after"></span>
@@ -49,6 +51,9 @@
       <label class="check">
         <input id="punct" type="checkbox" checked> Pause longer on punctuation
       </label>
+      <label class="check" id="camWrap" hidden title="C">
+        <input id="camToggle" type="checkbox"> Read on the PDF page (the page moves, the word stays centred)
+      </label>
     </section>
    </div>
 
@@ -72,7 +77,7 @@
         </label>
         <button id="start" class="primary">Start</button>
       </div>
-      <p class="hint">Keys: <kbd>Space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> step a word · <kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> jump a sentence · <kbd>↑</kbd>/<kbd>↓</kbd> speed ±25 · click a word in the text or the PDF to jump there</p>
+      <p class="hint">Keys: <kbd>Space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> step a word · <kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> jump a sentence · <kbd>↑</kbd>/<kbd>↓</kbd> speed ±25 · <kbd>C</kbd> read on the PDF page · click a word in the text or the PDF to jump there</p>
     </section>
   </main>
 </body>

@@ -24,6 +24,7 @@ Or locally: Double-click `index.html` to open it in any browser. There's nothing
 
 - **Pause longer on punctuation** keeps words ending in `, ; :` on screen 1.5× longer and words ending in `. ! ?` 2.2× longer. Untick it to keep a steady pace.
 - The full text is shown in the panel on the right, with the current word highlighted. Click any word to jump there. Use **Edit text** to change it.
+- **Read on the PDF page itself** (PDFs only, tick the box or press <kbd>C</kbd>). The reader box shows the real page, zoomed in, and only the "camera" moves. Every word is brought to the centre line, so you get the same fixed-point effect while reading the original typography. The rest of the page is dimmed a little.
 - **PDFs show the real pages.** When the text comes from a PDF, the panel shows the actual PDF (switch with **PDF / Text**). The current word is marked on the page, and the view scrolls to follow it. Click any word on the page to jump there. This lets you check the original when the extracted or OCR'd text is wrong, and see figures, tables and formulas. The PDF is kept in the browser, so it comes back next time (an unfinished OCR picks up where it stopped). Editing the text detaches the PDF.
 - Junk is skipped automatically. Any character repeated more than 3 times in a row is removed (`.........`, `____`, `!!!!`), and so is a word repeated more than 3 times in a row (the whole run). Skipped bits show struck through in the text panel.
 - Drag the progress bar to jump anywhere in the text.
