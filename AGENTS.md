@@ -29,3 +29,14 @@ The project Run button runs `xdg-open index.html`.
 - Keyboard shortcuts are ignored while the textarea or the number input has focus.
 - Test at a 360px viewport width as well as on desktop.
 - Moving the PDF marks must stay cheap: they live inside the page div (`contain: layout paint`), and nothing restyles the canvases or the text per word.
+
+<!-- ai_pipeline:start -- kept up to date by ai_pipeline; edit outside this block -->
+## Verifying your work
+
+This project has no automated tests configured yet.
+
+## Shared notes
+
+- `DECISIONS.txt` lists this project's design decisions, oldest first. Read it before changing how something works or looks, keep to it, and add new decisions as a line at its end.
+- Keep this file current: when a change alters how to set up, run or test the project, its layout or its conventions, update the matching section outside this block.
+<!-- ai_pipeline:end -->

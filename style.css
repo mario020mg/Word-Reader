@@ -115,6 +115,16 @@ html, body {
   will-change: transform;      /* moved every word: keep it on the compositor */
 }
 .cam-page canvas { display: block; width: 100%; height: 100%; }
+/* Focus letter: red blended "lighten" turns the page's black ink red, white paper stays white */
+.cam-letter {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;                  /* above the page (pages are added after it in the DOM) */
+  background: var(--focus);
+  mix-blend-mode: lighten;
+  pointer-events: none;
+}
 /* Spotlight on the current word: a clear box whose huge shadow dims the rest */
 .cam-spot {
   position: absolute;

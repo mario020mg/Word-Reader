@@ -16,7 +16,7 @@ const els = {
   punct: $('punct'), text: $('text'), file: $('file'), start: $('start'),
   doc: $('doc'), pdf: $('pdf'), edit: $('edit'),
   viewSwitch: $('viewSwitch'), viewPdf: $('viewPdf'), viewText: $('viewText'),
-  reader: $('reader'), cam: $('cam'), camSpot: $('camSpot'), camWrap: $('camWrap'), camToggle: $('camToggle'),
+  reader: $('reader'), cam: $('cam'), camSpot: $('camSpot'), camLetter: $('camLetter'), camWrap: $('camWrap'), camToggle: $('camToggle'),
 };
 
 // ---------- State ----------
@@ -225,7 +225,8 @@ function updateCamToggle() {
 }
 
 /** Where the focus letter is across the word (0..1), from relative glyph widths. */
-function focusFraction(word) {
+/** Where the focus letter starts and ends across the word (0..1), from relative glyph widths. */
+function focusSpan(word) {
   const i = orpIndex(word);
   let before = 0, total = 0, mid = 0;
   for (let k = 0; k < word.length; k++) {
@@ -234,7 +235,7 @@ function focusFraction(word) {
     if (k === i) mid = w;
     total += w;
   }
-  return total > 0 ? (before + mid / 2) / total : 0.35;
+  return total > 0 ? [before / total, (before + mid) / total] : [0.3, 0.4];
 }
 
 /** Page entry for camera mode; starts drawing it if needed. */
@@ -315,9 +316,14 @@ function renderCam() {
   }
   const r = b.r[0];
   const x0 = r[0] * pg.w, x1 = r[2] * pg.w, y0 = r[1] * pg.h, y1 = r[3] * pg.h;
-  const fx = x0 + (x1 - x0) * focusFraction(state.words[state.index]);
-  const dx = cam.cx - fx, dy = cam.cy - (y0 + y1) / 2;
+  const [a, z] = focusSpan(state.words[state.index]);
+  const lx0 = x0 + (x1 - x0) * a, lx1 = x0 + (x1 - x0) * z;   // the focus letter
+  const dx = cam.cx - (lx0 + lx1) / 2, dy = cam.cy - (y0 + y1) / 2;
   pg.el.style.transform = `translate(${dx}px, ${dy}px)`;
+  // Red layer over the letter, blended "lighten": the page's black ink turns red, paper stays white.
+  els.camLetter.style.transform = `translate(${lx0 + dx}px, ${y0 + dy}px)`;
+  els.camLetter.style.width = `${lx1 - lx0}px`;
+  els.camLetter.style.height = `${y1 - y0}px`;
   els.camSpot.style.transform = `translate(${x0 + dx - 3}px, ${y0 + dy - 2}px)`;
   els.camSpot.style.width = `${x1 - x0 + 6}px`;
   els.camSpot.style.height = `${y1 - y0 + 4}px`;
