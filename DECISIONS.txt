@@ -1,0 +1,17 @@
+Design decisions, oldest first. One line each; add new ones at the end.
+
+- Words are shown one at a time in a fixed box, with the focus (ORP) letter, ~35% into the word, in red on a fixed centre line between two guide marks.
+- The web app stays build-free: plain HTML/CSS/JS, libraries (pdf.js, Tesseract.js) only from a CDN and only when needed.
+- Dark theme; red (#ff4d4d) is the focus colour everywhere (focus letter, current-word marks).
+- PDFs with no or garbled text are OCR'd automatically, page by page; reading can start after the first 3 pages while the rest are added.
+- When the text comes from a PDF, the real pages are shown with the current word marked; tap/click a word to jump there. Editing the text detaches the PDF.
+- Camera mode: instead of drawing the word, the reader box shows the real PDF page and moves it so the current word's focus letter sits on the centre line.
+- The native app (app/, Flutter) is the main way to read on the phone; it mirrors the web app and gets the reading tweaks first.
+- In camera mode the focus letter of the page itself turns red (exact per-letter boxes when the PDF has a text layer, estimated for OCR words).
+- Timing adapts to each word (length, common/rare, numbers, names, titles) but is averaged so the chosen WPM stays the overall speed; extra pauses (punctuation, paragraph starts, table/column jumps, brackets) are added, not multiplied.
+- Every reading tweak has its own switch in a "Reading options" panel instead of cluttering the main screen.
+- Camera mode can show only the current line: two solid bands hide the lines above and below.
+- The word view shows the phrase around the current word: earlier and later words of the same paragraph, dimmed, on the same line, cut at the box edges; the phrase slides left word by word while the focus letter stays fixed (option "Show the phrase around the word", on by default).
+- The web app has the same reading tweaks as the native app (word-by-word timing, pauses added not multiplied, paragraph/table/column pauses, short breaths, warm-up, rewind, smooth speed, split long words, paired tiny words), each switchable in a collapsible "Reading options" panel.
+- Another app (studiaprro) can open the reader with ?pdf=/?text= URL parameters; only words actually shown while playing, in small forward steps, count as read, and the share read is reported on a BroadcastChannel and to the parent frame.
+- The chosen WPM is the real speed over the whole text: every word's delay is divided by the text's average time factor (pauses included), so pauses take time from the words instead of slowing the overall pace.

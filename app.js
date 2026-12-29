@@ -13,7 +13,7 @@ const els = {
   status: $('status'), progress: $('progress'), counter: $('counter'),
   play: $('play'), back: $('back'), fwd: $('fwd'), restart: $('restart'),
   wpmRange: $('wpmRange'), wpmNum: $('wpmNum'), wpmLabel: $('wpmLabel'), speedBox: $('speedBox'),
-  punct: $('punct'), text: $('text'), file: $('file'), start: $('start'),
+  punct: $('punct'), phrase: $('phrase'), text: $('text'), file: $('file'), start: $('start'),
   doc: $('doc'), pdf: $('pdf'), edit: $('edit'),
   viewSwitch: $('viewSwitch'), viewPdf: $('viewPdf'), viewText: $('viewText'),
   reader: $('reader'), cam: $('cam'), camSpot: $('camSpot'), camLetter: $('camLetter'), camWrap: $('camWrap'), camToggle: $('camToggle'),
@@ -39,7 +39,33 @@ const state = {
   panel: 'edit',    // what the right panel shows: 'edit' (textarea) | 'text' | 'pdf'
   view: 'pdf',      // preferred reading view when a PDF is attached
   camera: false,    // read on the PDF page itself (camera mode) when word boxes exist
+  phrase: true,     // word view: the words around the current one, dimmed, on the same line
+  opts: null,       // reading tweaks (see OPTION_DEFAULTS), each switchable in "Reading options"
+  // per word, filled by addTokens
+  wordPara: [],     // paragraph number
+  diff: [],         // wordDifficulty (averaged against diffSum / words.length)
+  diffSum: 0,
+  bigGap: [],       // true: a tab / 3+ spaces after this word (pasted table)
+  // playback details
+  part: 0,          // 0 / 1: which half of a long word that is shown in two parts
+  warm: 0,          // words left in the warm-up after Play
+  rewindPending: false, // paused while playing: resume a few words back
+  effWpm: 300,      // eases towards wpm with the 'smooth' option
+  sentences: 0,     // sentences read since Play (for the short breaths)
 };
+
+/** Reading tweaks (same as the app's optionDefaults). Keys match the checkbox ids `opt-<key>`. */
+const OPTION_DEFAULTS = {
+  timing: true,     // time each word by how hard it is (averaged: WPM stays the same)
+  micro: true,      // a short breath every 4th sentence
+  warmup: true,     // start a bit slower after Play, reach the speed over ~10 words
+  rewind: true,     // resume 4 words back after a pause
+  smooth: true,     // speed changes ease in over a few words
+  split: true,      // very long words shown in two parts
+  pair: true,       // two tiny words in one flash ("de la")
+};
+state.opts = { ...OPTION_DEFAULTS };
+const opt = (k) => !!state.opts[k];
 
 // ---------- Pure helpers ----------
 function tokenize(text) {
@@ -91,6 +117,131 @@ function delayMultiplier(word) {
   if ('.!?…'.includes(last)) return 2.2;
   if (',;:'.includes(last)) return 1.5;
   if (last === '-' || last === '—') return 1.3;
+  return 1;
+}
+
+/*
+ * Reading tweaks below mirror the native app (app/lib/core/text.dart, layout.dart
+ * and reader.dart) so both read with the same rhythm.
+ */
+const isSentenceEnd = (w) => /[.!?…]["'”’»)\]]*$/u.test(w);
+
+/** Letters / digits in a word (punctuation doesn't take reading time). */
+function letterCount(w) {
+  return (w.match(/[\p{L}\p{N}]/gu) || []).length;
+}
+
+/** Extra time (multiplier) on the first word of a new paragraph, to settle into it. */
+const PARAGRAPH_START_PAUSE = 1.6;
+/** Words longer than this (letters) are shown in two parts. */
+const SPLIT_LONGER_THAN = 13;
+
+/** Very frequent Spanish and English words: recognised at a glance. */
+const COMMON_WORDS = new Set((
+  // Spanish
+  'de la que el en y a los se del las un por con no una su para es al lo como más ' +
+  'o pero sus le ha me si sin sobre este ya entre cuando todo esta ser son dos también fue ' +
+  'había era muy años hasta desde está mi porque qué sólo solo han yo hay vez puede todos así ' +
+  'nos ni parte tiene él uno donde bien tiempo mismo ese ahora cada e vida otro después te ' +
+  'otros aunque esa eso hace otra gobierno tan durante siempre día tanto ella tres sí dijo sido ' +
+  'gran país según menos año antes estado contra sino forma caso nada hacer general estaba poco ' +
+  'estos presidente mayor ante unos les algo hacia casa ellos ayer hecho primera mucho mientras además ' +
+  'quien momento millones esto españa hombre están pues hoy lugar madrid nacional trabajo otras mejor nuevo ' +
+  'decir algunos entonces todas días debe política cómo casi toda tal luego pasado medio estas sea tenía ' +
+  'nunca poder aquí ver veces embargo partido personas grupo cuenta pueden tienen misma nueva cual fueron ' +
+  'mujer frente josé tras cosas fin ciudad he social manera tener sistema será historia muchos juan tipo ' +
+  'cuatro dentro nuestro punto dice ello cualquier noche aún agua parece haber situación fuera bajo grandes ' +
+  'nuestra ejemplo acuerdo habían usted estados hizo nadie países horas posible tarde ley importante guerra ' +
+  'desarrollo proceso realidad sentido lado mí tu cambio allí mano eran estar san número sociedad unas ' +
+  'centro padre gente final relación cuerpo obra incluso través último madre mis modo problema cinco carlos ' +
+  'hombres información ojos muerte nombre algunas público mujeres siglo todavía meses mañana esos nosotros hora ' +
+  'muchas pueblo alguna dar problemas don da tú derecho verdad maría unidos podría sería junto cabeza ' +
+  'aquel luis cuanto tierra equipo segundo director dicho cierto casos manos nivel podía familia largo partir ' +
+  'falta llegar propio ministro cosa primero seguridad hemos mal trata algún tuvo respecto semana varios ' +
+  'real sé voz paso señor mil quienes proyecto mercado mayoría luz claro iba éste pesetas orden español ' +
+  'buena quiere aquella programa palabras internacional van ' +
+  // English
+  'the be to of and in that have i it for not on with as you do at this but his ' +
+  'by from they we say her she or an will my one all would there their what so up out if ' +
+  'about who get which go when make can like time just him know take people into year ' +
+  'your good some could them see other than then now look only come its over think also back ' +
+  'after use two how our work first well way even new want because any these give day most us is ' +
+  'was are were been has had did said more very much many such here where why too own same each ' +
+  'should may might must shall off down again still never always before through while those both between ' +
+  'under last long great little man world life hand part child eye woman place week case point number ' +
+  'thing tell call find feel ask seem leave put mean keep let begin help show hear play run ' +
+  'move live believe old big high different small large next early young important few public bad ' +
+  "able yes yet however without against during around upon within it's don't i'm that's what's"
+).split(' '));
+
+/** The word as looked up in COMMON_WORDS: lower case, no punctuation. */
+function bareWord(w) {
+  return w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
+}
+
+/**
+ * Relative effort to read a word (before averaging to the chosen WPM): length,
+ * frequent vs rare words, numbers / codes, and names (a capital letter in the
+ * middle of a sentence).
+ */
+function wordDifficulty(w, sentenceStart) {
+  const n = letterCount(w);
+  let f = 0.6 + 0.4 * n / 5;                 // length (5 letters ~ average)
+  if (COMMON_WORDS.has(bareWord(w))) f *= 0.85;   // seen a million times
+  else if (n >= 7) f *= 1.12;                // long and not common: likely rare / technical
+  const hasDigit = /\p{N}/u.test(w);
+  if (hasDigit) f += /\p{L}/u.test(w) ? 0.6 : 0.4;   // codes > plain numbers
+  if (!sentenceStart && !hasDigit && /^[^\p{L}]*\p{Lu}/u.test(w) && n >= 2) f *= 1.15;   // a name or place
+  return Math.min(2.4, Math.max(0.55, f));
+}
+
+/** Two tiny words read in one glance ("de la", "in the")? */
+function canPair(a, b) {
+  const na = letterCount(a), nb = letterCount(b);
+  if (!na || !nb || na > 3 || nb > 3 || na + nb > 5) return false;
+  if (delayMultiplier(a) > 1) return false;  // punctuation between them
+  return COMMON_WORDS.has(bareWord(a));
+}
+
+/**
+ * Where to split a long word in two ("incompren" + "sibilidades"): near the
+ * middle, before a consonant between two vowels (a syllable break). Returns the
+ * index of the second part.
+ */
+function splitPoint(w) {
+  const mid = Math.floor(w.length / 2);
+  const v = (i) => i >= 0 && i < w.length && 'aeiouáéíóúüAEIOUÁÉÍÓÚÜ'.includes(w[i]);
+  for (let d = 0; d < Math.floor(w.length / 3); d++) {
+    for (const i of [mid + d, mid - d]) {
+      if (i > 2 && i < w.length - 2 && v(i - 1) && !v(i) && v(i + 1)) return i;
+    }
+  }
+  return mid;
+}
+
+/**
+ * Extra pause (multiplier, >= 1) for moving from PDF word box `a` to the next one
+ * `b`: a big jump means a table cell, another column or a heading, so the eye
+ * needs a moment. `aspect` = page height / width. Normal spaces and line wraps: 1.
+ */
+function gapPause(a, b, aspect) {
+  if (!a.r.length || !b.r.length || a.p !== b.p || !(aspect > 0)) return 1;
+  const [ax0, ay0, ax1, ay1] = a.r[a.r.length - 1];
+  const [bx0, by0, , by1] = b.r[0];
+  const h = ay1 - ay0;
+  if (!(h > 0)) return 1;
+  const lines = (dx) => dx / (h * aspect);   // x fractions -> line heights
+  const sameLine = Math.abs((ay0 + ay1) / 2 - (by0 + by1) / 2) < h * 0.5;
+  if (sameLine) {
+    if (bx0 < ax0) return 2.0;               // goes back left on the same line
+    const gap = lines(bx0 - ax1);
+    if (gap > 3) return 2.2;                 // far: another table column
+    if (gap > 1.2) return 1.8;               // wider than any normal space: next cell
+    return 1;
+  }
+  if (by1 < ay0) return 2.0;                 // jumps up: next column / other cell
+  if ((by0 - ay1) / h > 1.0) return 1.5;     // extra space between rows / blocks
+  if (lines(bx0 - ax0) > 2 && bx0 > ax1) return 1.8;   // indented cell, other column
   return 1;
 }
 
@@ -147,9 +298,40 @@ function renderWord(word) {
   const i = orpIndex(word);
   const before = word.slice(0, i), focus = word[i], after = word.slice(i + 1);
   fitFont(before, focus, after);
-  els.before.textContent = before;
+  // Phrase view: the words around this one (same paragraph), dimmed, on the
+  // same line. Each side is anchored at the focus letter and cut at the box
+  // edge, so the phrase slides left one word at a time.
+  let left = '', right = '';
+  if (state.phrase && state.wordPara) {
+    const w = state.words, para = state.wordPara, k = state.index;
+    const prev = [], next = [];
+    for (let j = k - 1; j >= 0 && j >= k - 12 && para[j] === para[k]; j--) prev.unshift(w[j]);
+    // Right side: the words after the shown unit (a pair is two words). Not while
+    // the first half of a long word is shown: its second half comes next.
+    if (!(isSplit(k) && state.part === 0)) {
+      const from = k + (pairs(k) ? 2 : 1);
+      for (let j = from; j < w.length && j < from + 12 && para[j] === para[k]; j++) next.push(w[j]);
+    }
+    if (prev.length) left = prev.join(' ') + ' ';
+    if (next.length) right = ' ' + next.join(' ');
+  }
+  setSide(els.before, left, before, true);
   els.focus.textContent = focus;
-  els.after.textContent = after;
+  setSide(els.after, right, after, false);
+}
+
+/** One side of the word: the word part plus the dimmed context next to it. */
+function setSide(el, ctx, part, isBefore) {
+  if (!ctx) { el.textContent = part; return; }
+  const c = document.createElement('span');
+  c.className = 'ctx';
+  c.textContent = ctx;
+  // No empty span: as the first flex item it has no text baseline, so the grid's
+  // baseline alignment would move that whole side (one-letter words like "y").
+  if (!part) { el.replaceChildren(c); return; }
+  const p = document.createElement('span');
+  p.textContent = part;
+  if (isBefore) el.replaceChildren(c, p); else el.replaceChildren(p, c);
 }
 
 function renderProgress() {
@@ -158,12 +340,14 @@ function renderProgress() {
   els.progress.value = state.index;
   const ocr = state.ocr ? ` · OCR ${state.ocr.page}/${state.ocr.total}` : '';
   els.counter.textContent = `${total ? state.index + 1 : 0} / ${total}${ocr}`;
+  renderWpmLabel();
+  reportReading();
 }
 
 function renderCurrent() {
   const onPage = camActive() && renderCam();
   setCamVisible(onPage);
-  if (!onPage) renderWord(state.words[state.index]);
+  if (!onPage) renderWord(displayWord());
   renderProgress();
   highlightDoc();
   highlightPdf();
@@ -652,6 +836,37 @@ function updatePlayButton() {
   els.play.textContent = state.playing ? '⏸ Pause' : '▶ Play';
 }
 
+/**
+ * Average time factor per word over the whole text, pauses included (punctuation, paragraphs,
+ * breaths…). currentDelay divides by it so the chosen WPM is the real speed. Cached per text and options.
+ */
+let paceCache = { key: '', f: 1 };
+function paceFactor() {
+  const n = state.words.length;
+  const key = `${n}|${state.loadedText.length}|${els.punct.checked}|${JSON.stringify(state.opts)}`;
+  if (paceCache.key === key + state.wpm) return paceCache.f;
+  // Walk the text as playback does (same sentence counter for the short breaths, no warm-up).
+  const saved = { sentences: state.sentences, warm: state.warm };
+  let sum = 0;
+  state.sentences = 0;
+  state.warm = 0;
+  for (let i = 0; i < n;) {
+    sum += Math.max(timeFactor(i), 50 * state.wpm / 60000);
+    const next = i + (pairs(i) ? 2 : 1);
+    if (isSentenceEnd(state.words[next - 1])) state.sentences++;
+    i = next;
+  }
+  Object.assign(state, saved);
+  paceCache = { key: key + state.wpm, f: n ? sum / n : 1 };
+  return paceCache.f;
+}
+
+function renderWpmLabel() {
+  const t = String(state.wpm);
+  if (els.wpmLabel.textContent !== t) els.wpmLabel.textContent = t;
+}
+
+
 function remainingText() {
   const left = state.words.length - state.index;
   const mins = left / state.wpm;
@@ -660,10 +875,108 @@ function remainingText() {
 }
 
 // ---------- Playback ----------
+/** Camera mode shows single words on the page: no pairs / split words there. */
+function cameraOn() {
+  return !!(state.camera && state.pdf && state.boxes);
+}
+
+/** Words i and i+1 shown together ("de la")? */
+function pairs(i) {
+  const w = state.words;
+  return opt('pair') && !cameraOn() && i + 1 < w.length &&
+    state.wordPara[i] === state.wordPara[i + 1] && canPair(w[i], w[i + 1]);
+}
+
+/** Word i shown in two parts? */
+function isSplit(i) {
+  return opt('split') && !cameraOn() && i < state.words.length &&
+    letterCount(state.words[i]) > SPLIT_LONGER_THAN;
+}
+
+/** What the reader shows now: the word, half of a long word, or a pair. */
+function displayWord() {
+  const i = state.index, w = state.words[i];
+  if (!w) return '';
+  if (isSplit(i)) {
+    const k = splitPoint(w);
+    return state.part === 0 ? w.slice(0, k) + '-' : w.slice(k);
+  }
+  if (pairs(i)) return `${w} ${state.words[i + 1]}`;
+  return w;
+}
+
+/** Titles / headings: a short paragraph (≤ 8 words) that doesn't end a sentence. */
+function isHeading(i) {
+  const para = state.wordPara, p = para[i];
+  let a = i, b = i;
+  while (a > 0 && para[a - 1] === p) if (i - --a > 8) return false;
+  while (b + 1 < para.length && para[b + 1] === p) if (++b - a > 8) return false;
+  return !isSentenceEnd(state.words[b]);
+}
+
+/** Reading time of word i alone, in "average words". */
+function ownTime(i) {
+  const n = state.words.length;
+  let o = opt('timing') && n && i < state.diff.length ? state.diff[i] / (state.diffSum / n) : 1;
+  if (isHeading(i)) o *= 1.3;              // titles: slow down a little
+  return o;
+}
+
+/**
+ * Extra pause for word i (1 = none): punctuation, the start of a paragraph,
+ * brackets / dashes, or a big jump to the next word (table cell, column),
+ * whichever is largest.
+ */
+function pauseFor(i) {
+  const w = state.words, word = w[i];
+  let m = delayMultiplier(word);
+  if (i > 0 && state.wordPara[i] !== state.wordPara[i - 1]) m = Math.max(m, PARAGRAPH_START_PAUSE);
+  // Asides: a short pause after ")" and before "(" / "—".
+  if (/\)(»|,)?$/u.test(word)) m = Math.max(m, 1.3);
+  if (i + 1 < w.length && /^[(—–]/u.test(w[i + 1])) m = Math.max(m, 1.3);
+  if (i + 1 < w.length) {
+    const b = state.boxes;
+    if (b && b[i] && b[i + 1]) {
+      const size = state.pdf && state.pdf.sizes[b[i].p - 1];
+      if (size && size.w > 0) m = Math.max(m, gapPause(b[i], b[i + 1], size.h / size.w));
+    } else if (state.bigGap[i]) {
+      m = Math.max(m, 1.8);
+    }
+  }
+  return m;
+}
+
+/**
+ * How long the unit starting at word i stays on screen, in "average words": its
+ * own reading time plus any extra pause (added, not multiplied, so a short word
+ * ending a sentence still gets the full pause).
+ */
+function timeFactor(i) {
+  const pair = pairs(i), last = pair ? i + 1 : i;
+  let f = pair ? ownTime(i) + ownTime(i + 1) * 0.6 : ownTime(i);
+  if (els.punct.checked) {
+    f += Math.max(pauseFor(i), pair ? pauseFor(i + 1) : 1) - 1;
+    // A short breath every 4th sentence.
+    if (opt('micro') && isSentenceEnd(state.words[last]) && (state.sentences + 1) % 4 === 0) f += 1;
+  }
+  if (opt('warmup') && state.warm > 0) f *= 1 + 0.6 * state.warm / 10;
+  return f;
+}
+
 function currentDelay() {
-  const base = 60000 / state.wpm;
-  const word = state.words[state.index] || '';
-  return els.punct.checked ? base * delayMultiplier(word) : base;
+  // Smooth speed changes: ease a quarter of the way to the new speed per word.
+  if (opt('smooth')) {
+    state.effWpm += (state.wpm - state.effWpm) * 0.25;
+    if (Math.abs(state.wpm - state.effWpm) < 3) state.effWpm = state.wpm;
+  } else {
+    state.effWpm = state.wpm;
+  }
+  const i = state.index;
+  // Divided by the text's average factor: the pauses are taken out of the words' own time,
+  // so the chosen WPM is the real speed over the whole text.
+  let ms = 60000 / state.effWpm * timeFactor(i) / paceFactor();
+  if (isSplit(i)) ms /= 2;                 // each half of a long word
+  return Math.max(ms, 50);                 // never a flicker
 }
 
 function schedule() {
@@ -674,7 +987,16 @@ function schedule() {
 
 function tick() {
   if (!state.playing) return;
-  if (state.index >= state.words.length - 1) {
+  const i = state.index;
+  // First half of a long word done: show the second half.
+  if (isSplit(i) && state.part === 0) {
+    state.part = 1;
+    renderCurrent();
+    schedule();
+    return;
+  }
+  const next = i + (pairs(i) ? 2 : 1);
+  if (next >= state.words.length) {
     if (state.ocr) {
       // Caught up with the OCR: wait for the next page instead of finishing.
       if (!state.waiting) setStatus('Waiting for the next page (OCR)…');
@@ -686,7 +1008,10 @@ function tick() {
     return;
   }
   if (state.waiting) { state.waiting = false; setStatus(''); }
-  state.index++;
+  if (isSentenceEnd(state.words[next - 1])) state.sentences++;
+  if (state.warm > 0) state.warm--;
+  state.part = 0;
+  state.index = next;
   renderCurrent();
   schedule();
 }
@@ -699,7 +1024,14 @@ function play() {
   }
   if (state.finished || (state.index >= state.words.length - 1 && !state.ocr)) {
     state.index = 0;
+  } else if (state.rewindPending && opt('rewind')) {
+    state.index = Math.max(0, state.index - 4);   // pick the thread up again
   }
+  state.rewindPending = false;
+  state.part = 0;
+  state.warm = opt('warmup') ? 10 : 0;
+  state.effWpm = state.wpm;
+  state.sentences = 0;
   state.finished = false;
   state.playing = true;
   updatePlayButton();
@@ -709,6 +1041,7 @@ function play() {
 }
 
 function pause() {
+  if (state.playing) state.rewindPending = true;
   state.playing = false;
   state.waiting = false;
   clearTimeout(state.timer);
@@ -728,11 +1061,14 @@ function finish() {
   updatePlayButton();
   renderCurrent();
   setStatus('✓ Finished. Press Play or Restart to read again.');
+  reportReading(true);
 }
 
 function restart() {
   if (!state.words.length) return;
   state.index = 0;
+  state.part = 0;
+  state.rewindPending = false;
   state.finished = false;
   renderCurrent();
   if (state.playing) schedule();
@@ -742,6 +1078,8 @@ function restart() {
 function seek(i) {
   if (!state.words.length) return;
   state.index = Math.min(state.words.length - 1, Math.max(0, i));
+  state.part = 0;
+  state.rewindPending = false;   // you chose this position: start exactly here
   state.finished = false;
   renderCurrent();
   if (state.playing) schedule();
@@ -757,7 +1095,7 @@ function step(delta) {
 function jumpSentence(dir) {
   if (!state.words.length) return;
   if (state.playing) pause();
-  const isEnd = (w) => /[.!?…]["'”’»)\]]*$/u.test(w);
+  const isEnd = isSentenceEnd;
   let i = state.index;
   if (dir < 0) {
     i--; // move off the current word
@@ -786,6 +1124,13 @@ function setText(text, layout = null) {
     layout = null;
   }
   state.words = [];
+  state.wordPara = [];
+  state.paraCount = 0;
+  state.diff = [];
+  state.diffSum = 0;
+  state.bigGap = [];
+  state.part = 0;
+  state.rewindPending = false;
   state.layout = layout;
   state.boxes = layout ? [] : null;
   state.pageIdx = layout ? [] : null;
@@ -797,17 +1142,34 @@ function setText(text, layout = null) {
       r[1] = k + 1;
     });
   }
-  addTokens(tokens, layout);
+  addTokens(tokens, layout, text);
   buildDoc(text, tokens);
   pdfView.active = -1;
   updateCamToggle();
   return tokens.length - state.words.length;
 }
 
-/** Append the kept tokens to state.words (and their PDF boxes, if any). */
-function addTokens(tokens, layout) {
+/**
+ * Append the kept tokens to state.words (and their PDF boxes, if any).
+ * [src] is the text the token offsets refer to: a blank line between two tokens
+ * starts a new paragraph (state.wordPara, used by the phrase view).
+ */
+function addTokens(tokens, layout, src) {
+  let prevEnd = null, prevKeptEnd = null;
   tokens.forEach((t, k) => {
+    if (prevEnd !== null && /\n\s*\n/.test(src.slice(prevEnd, t.start))) state.paraCount++;
+    prevEnd = t.end;
     if (!t.kept) return;
+    const n = state.words.length;
+    // Pasted tables: a tab or 3+ spaces since the previous word of this chunk.
+    if (prevKeptEnd !== null && /\t| {3,}/.test(src.slice(prevKeptEnd, t.start))) state.bigGap[n - 1] = true;
+    prevKeptEnd = t.end;
+    const sentenceStart = n === 0 || isSentenceEnd(state.words[n - 1]) ||
+      state.wordPara[n - 1] !== state.paraCount;
+    const d = wordDifficulty(t.word, sentenceStart);
+    state.diff.push(d);
+    state.diffSum += d;
+    state.wordPara.push(state.paraCount);
     if (layout && state.boxes) {
       const b = layout[k];
       (state.pageIdx[b.p] || (state.pageIdx[b.p] = [])).push(state.words.length);
@@ -828,7 +1190,8 @@ function appendText(chunk, layout = null) {
       state.layout = state.boxes = state.pageIdx = state.pageRange = null;
     }
   }
-  addTokens(tokens, state.layout ? layout : null);
+  state.paraCount++;          // an appended page starts a new paragraph
+  addTokens(tokens, state.layout ? layout : null, chunk);
   if (sep) docText.appendChild(document.createTextNode(sep));
   docText.appendChild(docFragment(chunk, tokens));
   state.loadedText += sep + chunk;
@@ -1342,7 +1705,7 @@ function setWpm(v, { save = true } = {}) {
   state.wpm = clampWpm(v);
   els.wpmNum.value = state.wpm;
   els.wpmRange.value = Math.min(Number(els.wpmRange.max), Math.max(Number(els.wpmRange.min), state.wpm));
-  els.wpmLabel.textContent = state.wpm;
+  renderWpmLabel();
   // Apply immediately without losing position.
   if (state.playing) schedule();
   if (save) saveSettings();
@@ -1358,6 +1721,8 @@ function saveSettings() {
       index: state.index,
       view: state.view,
       camera: state.camera,
+      phrase: state.phrase,
+      opts: state.opts,
     }));
   } catch { /* storage full or disabled: ignore */ }
 }
@@ -1369,6 +1734,12 @@ function loadSettings() {
     if (typeof s.punct === 'boolean') els.punct.checked = s.punct;
     if (s.view === 'pdf' || s.view === 'text') state.view = s.view;
     state.camera = s.camera === true;
+    if (typeof s.phrase === 'boolean') state.phrase = s.phrase;
+    els.phrase.checked = state.phrase;
+    if (s.opts && typeof s.opts === 'object') {
+      for (const k in OPTION_DEFAULTS) if (typeof s.opts[k] === 'boolean') state.opts[k] = s.opts[k];
+    }
+    for (const k in OPTION_DEFAULTS) $(`opt-${k}`).checked = state.opts[k];
     els.camToggle.checked = state.camera;
     state.index = s.index || 0;
     if (s.text) {
@@ -1498,6 +1869,16 @@ els.speedBox.addEventListener('wheel', (e) => {
 
 els.punct.addEventListener('change', () => { if (state.playing) schedule(); saveSettings(); });
 els.camToggle.addEventListener('change', () => setCamera(els.camToggle.checked));
+els.phrase.addEventListener('change', () => { state.phrase = els.phrase.checked; renderCurrent(); saveSettings(); });
+for (const k in OPTION_DEFAULTS) {
+  $(`opt-${k}`).addEventListener('change', (e) => {
+    state.opts[k] = e.target.checked;
+    state.part = 0;              // split / pair changed what is on screen
+    renderCurrent();
+    if (state.playing) schedule();
+    saveSettings();
+  });
+}
 els.file.addEventListener('change', () => handleFile(els.file.files[0]));
 
 // Click a word in the text panel to jump there.
@@ -1590,10 +1971,69 @@ window.addEventListener('beforeunload', () => {
   if (pdfSaveTimer) savePdfNow();   // flush a pending save (e.g. OCR pages just added)
 });
 
+// ---------- Opened by another app (?pdf= / ?text=) ----------
+/*
+ * studiaprro opens the reader as index.html?pdf=<url>&name=<file>&channel=<name>&id=<session>.
+ * The file is fetched and loaded like a dropped file. While playing, every word that is
+ * actually shown (small forward steps, not jumps with the slider) counts as read, and the
+ * share read is posted on the BroadcastChannel as { id, pct, read, total, finished }.
+ * Without these parameters nothing here runs.
+ */
+const link = (() => {
+  const q = new URLSearchParams(location.search);
+  const url = q.get('pdf') || q.get('text');
+  if (!url) return null;
+  const id = q.get('id') || '';
+  const key = `word-reader-read-${q.get('channel') || ''}-${id}`;
+  return {
+    url, id, key, isPdf: q.has('pdf'),
+    name: q.get('name') || (q.has('pdf') ? 'document.pdf' : 'document.txt'),
+    channel: q.get('channel') && 'BroadcastChannel' in window ? new BroadcastChannel(q.get('channel')) : null,
+    read: Number(localStorage.getItem(key)) || 0,
+    last: -1, sent: 0, loaded: false,
+  };
+})();
+const LINK_MAX_STEP = 20;      // forward steps up to this many words count as read
+
+function reportReading(force = false) {
+  if (!link || !link.loaded) return;
+  const total = state.words.length;
+  if (!total) return;
+  const k = state.index;
+  if (state.playing && link.last >= 0 && k > link.last && k - link.last <= LINK_MAX_STEP) {
+    link.read = Math.min(total, link.read + (k - link.last));
+  }
+  link.last = k;
+  const now = Date.now();
+  if (!force && now - link.sent < 2000) return;
+  link.sent = now;
+  localStorage.setItem(link.key, String(link.read));
+  // While OCR is still adding pages the total is not final: scale by the pages done.
+  const share = state.ocr ? state.ocr.page / state.ocr.total : 1;
+  const pct = Math.min(100, (100 * link.read / total) * share);
+  const msg = { id: link.id, pct, read: link.read, total, finished: !!state.finished };
+  if (link.channel) link.channel.postMessage(msg);
+  if (window.parent !== window) window.parent.postMessage({ wordReader: msg }, location.origin);
+}
+
+async function openLinked() {
+  setStatus('Loading…');
+  try {
+    const res = await fetch(link.url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    await handleFile(new File([blob], link.name, { type: link.isPdf ? 'application/pdf' : 'text/plain' }));
+    link.loaded = true;
+    reportReading(true);
+  } catch (err) {
+    setStatus(`Could not load ${link.name}: ${err.message}`);
+  }
+}
+
 // ---------- Init ----------
 refreshBaseFont();
 refreshCamMetrics();
 setWpm(state.wpm, { save: false });
 loadSettings();
 renderProgress();
-restorePdf();
+if (link) openLinked(); else restorePdf();

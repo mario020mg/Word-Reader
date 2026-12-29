@@ -100,6 +100,11 @@ Future<void> showReadingOptions(BuildContext context, ReaderController r) {
                   'Pair tiny words',
                   'Two tiny words like "de la" or "in the" in one flash.',
                 ),
+                opt(
+                  'phrase',
+                  'Show the phrase around the word',
+                  'The words before and after stay visible, dimmed, on the same line. The phrase slides left as you read, so you can glance at the context.',
+                ),
                 head('Reading on the PDF page'),
                 opt(
                   'onlyLine',

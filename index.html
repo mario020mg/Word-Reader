@@ -48,12 +48,35 @@
         <span class="wpm-label"><strong id="wpmLabel">300</strong> WPM</span>
       </div>
 
-      <label class="check">
-        <input id="punct" type="checkbox" checked> Pause longer on punctuation
-      </label>
       <label class="check" id="camWrap" hidden title="C">
         <input id="camToggle" type="checkbox"> Read on the PDF page (the page moves, the word stays centred)
       </label>
+
+      <!-- Reading tweaks (same as the app's "Reading options"), each with its own switch -->
+      <details id="options" class="options">
+        <summary>Reading options</summary>
+        <h3>Timing</h3>
+        <label class="check"><input id="opt-timing" type="checkbox" checked>
+          <span>Time each word by how hard it is<small>Short and common words faster; long, rare words, numbers, codes, names and titles slower. Your WPM stays the same on average.</small></span></label>
+        <label class="check"><input id="punct" type="checkbox" checked>
+          <span>Pauses<small>Longer on punctuation, brackets and dashes, new paragraphs and big gaps (tables, columns).</small></span></label>
+        <label class="check"><input id="opt-micro" type="checkbox" checked>
+          <span>Short breath every few sentences<small>A small extra pause every 4th sentence (needs Pauses on).</small></span></label>
+        <h3>Flow</h3>
+        <label class="check"><input id="opt-warmup" type="checkbox" checked>
+          <span>Warm-up<small>Start a bit slower after Play and reach your speed over ~10 words.</small></span></label>
+        <label class="check"><input id="opt-rewind" type="checkbox" checked>
+          <span>Rewind on resume<small>After a pause, continue 4 words back to pick up the thread.</small></span></label>
+        <label class="check"><input id="opt-smooth" type="checkbox" checked>
+          <span>Smooth speed changes<small>Changing the speed while reading eases in over a few words.</small></span></label>
+        <h3>Words</h3>
+        <label class="check"><input id="opt-split" type="checkbox" checked>
+          <span>Split very long words<small>Words over 13 letters are shown in two parts.</small></span></label>
+        <label class="check"><input id="opt-pair" type="checkbox" checked>
+          <span>Pair tiny words<small>Two tiny words like "de la" or "in the" in one flash.</small></span></label>
+        <label class="check"><input id="phrase" type="checkbox" checked>
+          <span>Show the phrase around the word<small>The words before and after stay visible, dimmed, on the same line.</small></span></label>
+      </details>
     </section>
    </div>
 

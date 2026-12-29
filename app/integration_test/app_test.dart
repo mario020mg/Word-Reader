@@ -182,6 +182,14 @@ void main() {
     await wait(tester, const Duration(milliseconds: 400));
     debugPrint('pair shown: "${r.displayWord}"');
     await shot(tester, '1a_pair');
+    // Phrase around the word: dimmed context, slides left word by word.
+    final ast = r.words.indexOf('astillero,');
+    r.seek(ast);
+    await wait(tester, const Duration(milliseconds: 400));
+    await shot(tester, '1d_phrase');
+    r.seek(ast + 1);
+    await wait(tester, const Duration(milliseconds: 400));
+    await shot(tester, '1e_phrase_next');
     final longAt = r.words.indexWhere((x) => letterCount(x) > splitLongerThan);
     r.seek(longAt);
     await wait(tester, const Duration(milliseconds: 400));

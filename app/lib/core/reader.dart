@@ -54,6 +54,7 @@ class ReaderController extends ChangeNotifier {
     'smooth': true, // speed changes ease in over a few words
     'micro': true, // a short breath every few sentences
     'onlyLine': true, // camera mode: hide the lines above / below
+    'phrase': true, // word view: dimmed words before / after on the same line
   };
   final opts = Map<String, bool>.of(optionDefaults);
   bool opt(String k) => opts[k] ?? false;
